@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.mophsic.composesample.R
 import com.mophsic.composesample.ui.theme.AppTheme
+import kotlinx.coroutines.delay
 import org.intellij.lang.annotations.Language
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -72,6 +74,14 @@ fun SnowDialogScreen(modifier: Modifier = Modifier) {
 @Composable
 fun SnowedDialog(onDismiss: () -> Unit) {
     val snowCapShader = remember { RuntimeShader(snowCapShaderStr) }
+    var time by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            time += 0.01f
+            delay(10)
+        }
+    }
 
     BasicAlertDialog(
         onDismissRequest = { onDismiss() },
@@ -92,6 +102,7 @@ fun SnowedDialog(onDismiss: () -> Unit) {
                     )
                 }
                 .graphicsLayer {
+                    snowCapShader.setFloatUniform("time", time)
                     renderEffect = RenderEffect
                         .createRuntimeShaderEffect(snowCapShader, "inputImage")
                         .asComposeRenderEffect()
@@ -123,18 +134,103 @@ private val snowCapShaderStr = """
     uniform shader inputImage;
     uniform vec2 resolution;
     
+    uniform float time;
+    
+    // 绘制坐标系网格的函数
+    float drawGrid(float2 uv, float ratio) {
+        vec3 gridColor = vec3(0.0, 1.0, 0.0); // 绿色
+        float gridAlpha = 0.0;
+        
+        // 绘制网格线 - 每隔0.1绘制一条线
+        float gridSpacing = 0.1;
+        float lineWidth = 0.002; // 更细的线条宽度
+        
+        // 垂直网格线
+        float gridX = mod(uv.x + 10.0, gridSpacing); // +10.0确保正值
+        if (gridX < lineWidth || gridX > gridSpacing - lineWidth) {
+            gridAlpha = 0.6;
+        }
+        
+        // 水平网格线
+        float gridY = mod(uv.y + 10.0, gridSpacing);
+        if (gridY < lineWidth || gridY > gridSpacing - lineWidth) {
+            gridAlpha = 0.6;
+        }
+        
+        // 绘制坐标轴 - 稍粗一点的线
+        float axisWidth = 0.004;
+        
+        // X轴 (y = 0)
+        if (abs(uv.y) < axisWidth) {
+            gridAlpha = 0.9;
+        }
+        
+        // Y轴 (x = 0)
+        if (abs(uv.x) < axisWidth) {
+            gridAlpha = 0.9;
+        }
+        
+        // 绘制箭头 - 放在坐标轴末端
+        float arrowSize = 0.03;
+        float arrowWidth = 0.006;
+        
+        // 计算坐标轴的可见范围（基于屏幕边界）
+        float xAxisEnd = 0.5 * ratio - 0.05; // X轴末端，留一点边距
+        float yAxisEnd = 0.45; // Y轴末端，留一点边距
+        
+        // X轴正方向箭头 (右箭头) - 放在X轴末端
+        float xArrowTipX = xAxisEnd;
+        float xArrowTipY = 0.0;
+        
+        // 箭头上半部分
+        if (uv.x > xArrowTipX - arrowSize && uv.x < xArrowTipX &&
+            abs(uv.y - (xArrowTipY + (xArrowTipX - uv.x) * 0.8)) < arrowWidth) {
+            gridAlpha = 1.0;
+        }
+        
+        // 箭头下半部分
+        if (uv.x > xArrowTipX - arrowSize && uv.x < xArrowTipX &&
+            abs(uv.y - (xArrowTipY - (xArrowTipX - uv.x) * 0.8)) < arrowWidth) {
+            gridAlpha = 1.0;
+        }
+        
+        // Y轴正方向箭头 (上箭头) - 放在Y轴末端
+        float yArrowTipX = 0.0;
+        float yArrowTipY = yAxisEnd;
+        
+        // 箭头左半部分
+        if (uv.y > yArrowTipY - arrowSize && uv.y < yArrowTipY &&
+            abs(uv.x - (yArrowTipX + (yArrowTipY - uv.y) * 0.8)) < arrowWidth) {
+            gridAlpha = 1.0;
+        }
+        
+        // 箭头右半部分
+        if (uv.y > yArrowTipY - arrowSize && uv.y < yArrowTipY &&
+            abs(uv.x - (yArrowTipX - (yArrowTipY - uv.y) * 0.8)) < arrowWidth) {
+            gridAlpha = 1.0;
+        }
+        
+        return gridAlpha;
+    }
+    
     vec4 main(float2 fragCoord) {
         float2 uv = fragCoord / resolution - 0.5;
         
         float ratio = resolution.x / resolution.y;
         uv.x *= ratio;
         
-        float snowEdge = (sin(10.*uv.x)*0.5+0.5)*0.2;
-        snowEdge = step(uv.y-0.4, snowEdge);
+        // 绘制坐标系网格
+        float gridAlpha = drawGrid(uv, ratio);
+        vec3 gridColor = vec3(0.0, 1.0, 0.0); // 绿色
         
-        float topBound = 0.3;
-        float leftBound = -.5*ratio;
-        float rightBound = .5*ratio;
+        // 原始雪花效果代码
+        float adjustedTime = clamp(time * 0.3, 0.0, 1.0);
+        float snowEdge = (sin(10.*uv.x)*0.5+0.5)*0.2 * length(uv.x) * adjustedTime;
+        snowEdge = step(uv.y-0.5, snowEdge);
+        
+        float topBound = (sin(ratio*uv.x*0.8+2.)*0.5+0.5)*.2+0.3;
+        float leftBound = -.5*ratio+(sin(10.*uv.y)*0.5+0.5)*0.5*length(uv.y-topBound);
+        float rightBound = .5*ratio-(sin(10.*uv.y)*0.5+0.5)*0.4*length(uv.y-topBound);
         
         float snowMask = 0.;
         
@@ -148,7 +244,10 @@ private val snowCapShaderStr = """
         
         vec3 finalColor = mix(imageColor.rgb, snowColor, snowMask);
         
-        return vec4(finalColor, snowMask + imageColor.a);
+        // 混合网格和最终颜色
+//        finalColor = mix(finalColor, gridColor, gridAlpha);
+        
+        return vec4(finalColor, imageColor.a);
     }
 """.trimIndent()
 
